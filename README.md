@@ -2,6 +2,8 @@
 
 Monitor CPU, graphics, memory, drives, battery health, and hardware sensors in one Linux desktop app. Follow live charts, compare current readings with session minimums, maximums, and averages, or export a CSV report.
 
+![Linux Hardware Monitor dashboard with live CPU, GPU, memory, SSD, battery and fan readings](docs/screenshots/overview.png)
+
 ## Quick start
 
 1. On GitHub, click **Code → Download ZIP**.
@@ -49,6 +51,8 @@ Live readings refresh every two seconds. Charts show up to 45 samples each and u
 **Estimated SSD life** uses the NVMe drive's reported percentage of rated endurance used. For example, 15% used gives an estimated 85% remaining. This does not predict a failure date. SATA drive endurance is currently unsupported.
 
 The app checks the system's cached SMART report once per minute. The section header shows the snapshot time. If no cached report is available, **Storage → Read SMART** can request administrator access for a one-time, read-only check.
+
+![Storage view showing NVMe SMART endurance, media errors, disk usage and temperatures](docs/screenshots/storage.png)
 
 ## Compatibility and setup
 
