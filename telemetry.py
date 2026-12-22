@@ -261,3 +261,77 @@ def cached_smart(controller):
         return rows
     except (GLib.Error,StopIteration,KeyError,OSError,TypeError,ValueError):
         return {}
+
+
+# ACPI platform profiles are independent of per-fan controls.
+PROFILE = Path('/sys/firmware/acpi/platform_profile')
+PROFILE_NAMES = ('cool', 'quiet', 'low-power', 'balanced', 'balanced-performance', 'performance')
+
+
+def thermal_profiles():
+    current = read(PROFILE)
+    offered = read(PROFILE.with_name('platform_profile_choices')).split()
+    return current, tuple(name for name in PROFILE_NAMES if name in offered)
+
+
+def apply_thermal_profile(name):
+    current, choices = thermal_profiles()
+    if not current or name not in choices:
+        raise ValueError('This profile is no longer available.')
+    if name == current:
+        return
+    try:
+        PROFILE.write_text(name+'\n')
+    except PermissionError:
+        if not Path('/usr/bin/pkexec').is_file():
+            raise PermissionError('Administrator access is required. Install pkexec or use system settings.')
+        result = subprocess.run(['/usr/bin/pkexec', '/usr/bin/tee', str(PROFILE)],
+                                input=name+'\n', text=True, capture_output=True, timeout=90)
+        if result.returncode:
+            raise PermissionError('Profile change cancelled or denied by the system.')
+    if read(PROFILE) != name:
+        raise OSError('The system did not retain the requested profile. Check your power settings.')
+
+
+def fan_controls():
+    """Only the readable per-fan Dell SMM interface defines 1 as a max request.
+    The write-only global switch has different semantics and must be skipped.
+    """
+    controls = {}
+    for chip in sorted((SYS/'hwmon').glob('hwmon[0-9]*')):
+        if read(chip/'name') != 'dell_smm':
+            continue
+        for path in sorted(chip.glob('pwm[1-4]_enable')):
+            try:
+                if path.stat().st_mode & 0o600 != 0o600:
+                    continue
+                target = path.resolve(strict=True)
+            except OSError:
+                continue
+            mode = number(target)
+            if mode not in (1, 2):
+                continue
+            index = path.name[3]
+            title = read(chip/f'fan{index}_label') or 'Fan'
+            controls[target] = (f'{title} · {chip.name} / fan{index}', mode)
+    return controls
+
+
+def set_fan_mode(target, maximum):
+    controls = fan_controls()
+    if target not in controls:
+        raise ValueError('Fan control is no longer available.')
+    mode = 1 if maximum else 2
+    if mode == 2 and controls[target][1] == 2:
+        return
+    try:
+        target.write_text(f'{mode}\n')
+    except PermissionError:
+        if not Path('/usr/bin/pkexec').is_file():
+            raise PermissionError('Fan control requires administrator access through pkexec.')
+        result = subprocess.run(['/usr/bin/pkexec','/usr/bin/tee',str(target)],
+                                input=f'{mode}\n',text=True,capture_output=True,timeout=90)
+        if result.returncode:
+            raise PermissionError('Fan change cancelled or denied. Check the current mode.')
+    if fan_controls().get(target,(None,None))[1] != mode:
+        raise OSError('Could not verify the requested fan mode. Check the fan speed and restore Auto.')

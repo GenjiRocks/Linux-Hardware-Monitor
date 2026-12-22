@@ -11,12 +11,14 @@ import gi
 gi.require_version('Gtk','4.0')
 from gi.repository import Gtk, Gdk, GLib, Pango, Gio
 import cairo
+from telemetry import thermal_profiles, apply_thermal_profile, fan_controls, set_fan_mode
 from telemetry import Monitor, smart_rows, DMI, read, platform, shutil
 
+APP_ID = 'io.local.LinuxHardwareMonitor'
 BASE = Path(__file__).resolve().parent
 PAGES = {'Overview':'view-grid','CPU':'power-profile-performance','Graphics':'video-display',
          'Memory':'computer','Storage':'drive-harddisk-solidstate','Battery':'battery',
-         'Sensors':'view-list'}
+         'Sensors':'view-list','Fan Control':'preferences-system'}
 HEADERS = ['Sensor','Current','Minimum','Maximum','Average']
 
 
@@ -113,6 +115,7 @@ def chart(values, color, percent):
 class Dashboard(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app,title='Linux Hardware Monitor',default_width=1120,default_height=800)
+        self.set_icon_name(APP_ID)
         self.add_css_class('main')
         provider = Gtk.CssProvider()
         provider.load_from_path(str(BASE/'style.css'))
@@ -144,6 +147,8 @@ class Dashboard(Gtk.ApplicationWindow):
                 title.set_margin_bottom(5)
                 sidebar.append(title)
             item = button('All sensors' if page=='Sensors' else page,lambda p=page:self.select(p),icon,'nav')
+            if page == 'Fan Control':
+                item.get_child().append(label('BETA','beta'))
             self.nav[page] = item
             sidebar.append(item)
         spacer = box()
@@ -171,7 +176,7 @@ class Dashboard(Gtk.ApplicationWindow):
         for i,(name,page,color) in enumerate([
                 ('CPU load','CPU','#60a9ff'),('GPU clock','Graphics','#bb95ff'),
                 ('Memory','Memory','#48dac5'),('SSD temperature','Storage','#ffad67'),
-                ('Battery','Battery','#7cde91'),('CPU fan','Sensors','#64d1ff')]):
+                ('Battery','Battery','#7cde91'),('CPU fan','Fan Control','#64d1ff')]):
             card = styled(Gtk.Button(),'card')
             card.connect('clicked',lambda w,p=page:self.select('Memory' if p=='Battery' and not any(
                 k[0]=='Battery' and k[2]=='Charge' for k in self.stats) else p))
@@ -191,6 +196,54 @@ class Dashboard(Gtk.ApplicationWindow):
             card.set_child(inner)
             self.grid.attach(card,i%3,i//3,1,1)
             self.cards.append((title,value,sub,graph,color))
+        self.fan_panel = box(True,10,'fan-panel')
+        content.append(self.fan_panel)
+        info = box(gap=10)
+        info.append(label('BETA','beta'))
+        info.append(label('Thermal profile','section',True))
+        self.profile_status = label('','cardtitle')
+        info.append(self.profile_status)
+        self.fan_panel.append(info)
+        self.profile_note = label('','muted',True)
+        self.profile_note.set_ellipsize(Pango.EllipsizeMode.NONE)
+        self.profile_note.set_wrap(True)
+        self.profile_note.set_max_width_chars(90)
+        self.fan_panel.append(self.profile_note)
+        self.profile_controls = box(gap=10)
+        self.profile_choices = Gtk.DropDown.new_from_strings([])
+        self.profile_choices.set_hexpand(True)
+        self.profile_controls.append(self.profile_choices)
+        self.apply_profile = button('Apply profile',self.change_profile)
+        self.profile_controls.append(self.apply_profile)
+        self.fan_panel.append(self.profile_controls)
+        self.profile_result = label('','note',True)
+        self.profile_result.set_visible(False)
+        self.fan_panel.append(self.profile_result)
+        self.fan_controls = {}
+        self.fan_busy = False
+        self.fan_bar = box(gap=10)
+        self.fan_panel.append(self.fan_bar)
+        self.fan_select = Gtk.DropDown.new_from_strings([])
+        self.fan_select.set_hexpand(True)
+        self.fan_select.connect('notify::selected',lambda *_:self.show_fan_mode())
+        self.fan_bar.append(self.fan_select)
+        self.fan_mode = label('','cardtitle')
+        self.fan_bar.append(self.fan_mode)
+        self.max_fan = button('Max Fan',lambda:self.change_fan(True))
+        self.auto_fan = button('Restore Auto',lambda:self.change_fan(False))
+        self.fan_bar.append(self.max_fan)
+        self.fan_bar.append(self.auto_fan)
+        self.fan_hint = label('','muted',True)
+        self.fan_hint.set_wrap(True)
+        self.fan_hint.set_ellipsize(Pango.EllipsizeMode.NONE)
+        self.fan_hint.set_max_width_chars(90)
+        self.fan_panel.append(self.fan_hint)
+        self.fan_result = label('','note',True)
+        self.fan_result.set_visible(False)
+        self.fan_panel.append(self.fan_result)
+        self.profile_state = None
+        self.changing_profile = False
+        self.profile_choices.connect('notify::selected', self.profile_selection)
         self.smartbar = box(gap=10)
         self.smartnote = label('Read NVMe endurance and error counters on demand.','muted',True)
         self.smartnote.set_wrap(True)
@@ -234,8 +287,10 @@ class Dashboard(Gtk.ApplicationWindow):
             'CPU':m.cpu,'Graphics':'  /  '.join(m.gpus.values()) or 'No DRM graphics device detected',
             'Memory':'Physical memory and swap usage','Storage':'Drive activity, temperatures and endurance',
             'Battery':'Health is full capacity divided by original design capacity.',
+            'Fan Control':'Beta · Thermal profiles and maximum speed on supported fans.',
             'Sensors':'All available readings with statistics since launch or the last reset.'}[page])
         self.grid.set_visible(page=='Overview')
+        self.fan_panel.set_visible(page=='Fan Control')
         
         self.search.set_text('')
         self.layout = None
@@ -282,6 +337,124 @@ class Dashboard(Gtk.ApplicationWindow):
         table.append(rows)
         return rows
 
+    def selected_fan(self):
+        pos = self.fan_select.get_selected()
+        targets = list(self.fan_controls)
+        return targets[pos] if pos < len(targets) else None
+
+    def show_fan_mode(self):
+        target = self.selected_fan()
+        manual = target is not None and self.fan_controls[target][1] == 1
+        self.fan_mode.set_text(('Manual' if manual else 'Automatic') if target else 'Unavailable')
+        self.max_fan.set_sensitive(target is not None)
+        self.auto_fan.set_sensitive(manual)
+        self.fan_hint.set_text(
+            'Max Fan requests full speed for the selected fan. Manual mode can remain active after exit. '
+            'Choose Restore Auto before closing.' if target else
+            'Max Fan requires a supported, readable fan control. This system exposes no compatible controls.')
+
+    def refresh_fans(self):
+        if self.fan_busy:
+            return
+        controls = fan_controls()
+        selected = self.selected_fan()
+        if list(controls) != list(self.fan_controls):
+            self.fan_controls = controls
+            self.fan_select.set_model(Gtk.StringList.new([title for title,_ in controls.values()]))
+            if selected in controls:
+                self.fan_select.set_selected(list(controls).index(selected))
+            self.fan_result.set_visible(False)
+        self.fan_controls = controls
+        self.fan_select.set_visible(bool(controls))
+        self.show_fan_mode()
+
+    def change_fan(self, maximum):
+        target = self.selected_fan()
+        if target is None or self.fan_busy or self.changing_profile:
+            return
+        self.fan_busy = True
+        self.fan_bar.set_sensitive(False)
+        self.profile_controls.set_sensitive(False)
+        self.fan_result.set_text('Requesting maximum speed…' if maximum else 'Restoring automatic cooling…')
+        self.fan_result.set_visible(True)
+
+        def complete(message):
+            self.fan_busy = False
+            self.fan_bar.set_sensitive(True)
+            self.profile_controls.set_sensitive(True)
+            self.refresh_fans()
+            self.fan_result.set_text(message)
+            self.fan_result.set_visible(bool(message))
+
+        def worker():
+            try:
+                set_fan_mode(target,maximum)
+                GLib.idle_add(complete,'')
+            except (OSError,ValueError,subprocess.SubprocessError) as exc:
+                GLib.idle_add(complete,str(exc))
+
+        threading.Thread(target=worker,daemon=True).start()
+
+    def profile_selection(self, *_):
+        if self.profile_state is None:
+            return
+        current,choices = self.profile_state
+        pos = self.profile_choices.get_selected()
+        self.apply_profile.set_sensitive(not self.changing_profile and pos < len(choices)
+                                         and choices[pos] != current)
+
+    def refresh_profiles(self):
+        if self.changing_profile:
+            return
+        state = thermal_profiles()
+        if state == self.profile_state:
+            return
+        current,choices = self.profile_state = state
+        available = bool(current and choices)
+        self.profile_controls.set_visible(available)
+        self.profile_status.set_text('Active · '+current.capitalize() if current else 'Monitoring only')
+        if available:
+            self.profile_note.set_text('Changing the system profile can '
+                                       'affect noise, performance and battery life. Your desktop may override it.')
+            self.profile_choices.set_model(Gtk.StringList.new([s.capitalize() for s in choices]))
+            pos = choices.index(current) if current in choices else Gtk.INVALID_LIST_POSITION
+            self.profile_choices.set_selected(pos)
+        else:
+            self.profile_note.set_text('No supported thermal profiles detected. Available fan speeds and '
+                                       'temperatures are shown below.')
+        self.profile_selection()
+
+    def change_profile(self):
+        current,choices = self.profile_state
+        pos = self.profile_choices.get_selected()
+        if self.changing_profile or pos >= len(choices) or choices[pos] == current:
+            return
+        target = choices[pos]
+        self.changing_profile = True
+        self.fan_bar.set_sensitive(False)
+        self.profile_controls.set_sensitive(False)
+        self.profile_result.set_text('Applying profile…')
+        self.profile_result.set_visible(True)
+
+        def complete(message):
+            self.changing_profile = False
+            self.fan_bar.set_sensitive(True)
+            self.refresh_fans()
+            self.profile_state = None
+            self.profile_controls.set_sensitive(True)
+            self.refresh_profiles()
+            self.profile_result.set_text(message)
+            self.profile_result.set_visible(bool(message))
+
+        def worker():
+            try:
+                apply_thermal_profile(target)
+                GLib.idle_add(complete,'')
+            except (OSError,ValueError,subprocess.SubprocessError) as exc:
+                GLib.idle_add(complete,str(exc))
+
+        threading.Thread(target=worker,daemon=True).start()
+
     def render(self):
         missing = False
         for b,dev in zip(self.smart_buttons,self.monitor.nvme):
@@ -290,9 +463,16 @@ class Dashboard(Gtk.ApplicationWindow):
             missing |= needed
         self.smartbar.set_visible(self.page=='Storage' and missing)
         query = self.search.get_text().casefold()
-        keys = [k for k in self.stats if (self.page in ('Overview','Sensors') or self.page==k[0])
+        if self.page=='Fan Control':
+            self.refresh_profiles()
+            self.refresh_fans()
+        keys = [k for k in self.stats if (self.page in ('Overview','Sensors') or self.page==k[0]
+                or (self.page=='Fan Control' and self.stats[k].unit in ('RPM','°C')))
                 and query in ' '.join(k).casefold()]
-        keys.sort(key=lambda k:(list(PAGES).index(k[0]), 0 if 'SMART' in k[1] or k[1]=='Utilization' else 1, k[1]))
+        fan_groups = {k[:2] for k in keys if self.stats[k].unit=='RPM'} if self.page=='Fan Control' else set()
+        keys.sort(key=lambda k:(k[:2] not in fan_groups, list(PAGES).index(k[0]),
+                                0 if 'SMART' in k[1] or k[1]=='Utilization' else 1,
+                                k[1], self.page=='Fan Control' and self.stats[k].unit!='RPM'))
         self.count.set_text(f'Sensor readings   ·   {len(keys)}')
         if keys != self.layout or query != self.last_query:
             if query != self.last_query:
@@ -476,6 +656,9 @@ class Dashboard(Gtk.ApplicationWindow):
 
 
 if __name__=='__main__':
-    app = Gtk.Application(application_id='io.local.LinuxHardwareMonitor')
+    GLib.set_prgname(APP_ID)
+    GLib.set_application_name('Linux Hardware Monitor')
+    Gtk.Window.set_default_icon_name(APP_ID)
+    app = Gtk.Application(application_id=APP_ID)
     app.connect('activate',lambda a:(a.get_active_window() or Dashboard(a)).present())
     app.run(None)

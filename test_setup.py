@@ -1,5 +1,7 @@
 """Hardware fixtures exercise the launcher without root access or package changes."""
 import os
+import shutil
+import time
 import subprocess
 import tempfile
 import unittest
@@ -86,3 +88,30 @@ class SetupTests(unittest.TestCase):
         for entry in [ROOT/'Start Linux Hardware Monitor.desktop',
                       self.root/'applications/io.local.LinuxHardwareMonitor.desktop']:
             self.assertNotIn(str(ROOT),entry.read_text())
+            self.assertIn('Icon=io.local.LinuxHardwareMonitor\n',entry.read_text())
+            self.assertIn('StartupWMClass=io.local.LinuxHardwareMonitor\n',entry.read_text())
+        icon = self.root/'icons/hicolor/scalable/apps/io.local.LinuxHardwareMonitor.svg'
+        self.assertEqual(icon.read_bytes(),(ROOT/'monitor.svg').read_bytes())
+
+    @unittest.skipUnless(Path('/usr/bin/gio').exists() and shutil.which('xdg-user-dir'),
+                         'requires Linux desktop utilities')
+    def test_run_as_program(self):
+        desktop = self.root/'Desktop'
+        desktop.mkdir()
+        self.put('config/user-dirs.dirs',f'XDG_DESKTOP_DIR="{desktop}"')
+        env = dict(os.environ, HOME=str(self.root), XDG_DATA_HOME=str(self.root/'data'),
+                   XDG_CONFIG_HOME=str(self.root/'config'))
+        subprocess.run(['sh','install.sh'], cwd=ROOT, env=env, check=True)
+        name = 'Start Linux Hardware Monitor.desktop'
+        shutil.copy(ROOT/name, self.root/name)
+        for launcher, folder in [(self.root/name, self.root),
+                                 (desktop/name, self.root/'data/io.local.LinuxHardwareMonitor')]:
+            with self.subTest(launcher=launcher):
+                marker = folder/'started'
+                (folder/'start.sh').write_text('touch "$(dirname "$0")/started"\n')
+                subprocess.run([launcher], cwd=desktop, env=env, check=True, timeout=5)
+                for _ in range(50):
+                    if marker.exists():
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(marker.exists())

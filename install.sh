@@ -9,14 +9,17 @@ if [ ! "$PWD" -ef "$app" ]; then
     install -m 755 start.sh install.sh "$app/"
 fi
 install -m 644 monitor.svg "$dest/icons/hicolor/scalable/apps/io.local.LinuxHardwareMonitor.svg"
+touch "$dest/icons/hicolor"
 entry="$dest/applications/io.local.LinuxHardwareMonitor.desktop"
 cat > "$entry" <<'DESKTOP'
+#!/usr/bin/gio launch
 [Desktop Entry]
 Type=Application
 Name=Linux Hardware Monitor
 Comment=Live CPU, graphics, memory, storage, battery and thermal sensors
 Exec=/bin/bash -c "exec /bin/bash \\"\\${XDG_DATA_HOME:-\\$HOME/.local/share}/io.local.LinuxHardwareMonitor/start.sh\\""
 Icon=io.local.LinuxHardwareMonitor
+StartupWMClass=io.local.LinuxHardwareMonitor
 Terminal=false
 Categories=System;Monitor;GTK;
 Keywords=Linux;CPU;GPU;Sensors;Hardware;Battery;SMART;

@@ -44,6 +44,16 @@ Available readings depend on the hardware, kernel, drivers, and permissions. A d
 
 Live readings refresh every two seconds. Charts show up to 45 samples each and use independent scales.
 
+### Fan Control (Beta)
+
+Open **Fan Control** to see fan speeds and temperatures together. If Linux exposes [platform profiles](https://docs.kernel.org/userspace-api/sysfs-platform_profile.html), choose a supported profile and click **Apply profile**. The active profile appears above the selector. You may be asked to authenticate.
+
+The profile applies system-wide and can affect noise, performance, and battery life. In automatic mode, firmware manages fan speed. Your desktop power manager may override the selection. To switch back, select the previous profile and apply it again.
+
+**Max Fan (Beta)** requests the highest speed for one selected fan. Choose **Restore Auto** before closing the app to return control to firmware. Manual mode can outlast the app. The mode indicator shows what the driver reports. Check the live RPM reading to see the actual speed.
+
+This feature supports the readable per-fan interface of the [Dell SMM kernel driver](https://docs.kernel.org/hwmon/dell-smm-hwmon.html#enabling-disabling-automatic-bios-fan-control). It stays disabled on systems with RPM monitoring alone, write-only global switches, or unsupported drivers. A thermal profile does not guarantee maximum RPM. Custom fan curves and exact RPM targets are unavailable.
+
 ### Understanding health readings
 
 **Battery health** compares the battery's current full capacity with its original design capacity. A battery can be fully charged and still show less than 100% health.

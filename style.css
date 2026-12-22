@@ -25,3 +25,6 @@ button.card:hover {border-color:#5e89c6; background:#192538;}
 .row:hover {background:#1c283a;}
 .current {color:#f2f7ff; font-weight:600;}
 .note {color:#ffcc84; font-size:13px;}
+.beta {color:#ffcf85; background:#3e3024; font-size:10px; font-weight:750; border-radius:5px; padding:3px 5px;}
+.fan-panel {background:#161e2c; border:1px solid #283448; border-radius:14px; padding:16px;}
+.fan-panel dropdown > button {background:#202e42; color:#e5ecfb; border:1px solid #35465d;}

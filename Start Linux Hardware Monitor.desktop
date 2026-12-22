@@ -1,8 +1,10 @@
+#!/usr/bin/gio launch
 [Desktop Entry]
 Type=Application
 Name=Start Linux Hardware Monitor
 Comment=Detect hardware, check dependencies and open Linux Hardware Monitor
 Exec=/bin/bash -c "exec /bin/bash \\"\\${1%%/*}/start.sh\\" " launcher %k
-Icon=utilities-system-monitor
+Icon=io.local.LinuxHardwareMonitor
+StartupWMClass=io.local.LinuxHardwareMonitor
 Terminal=false
 Categories=System;Monitor;GTK;
